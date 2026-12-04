@@ -34,16 +34,10 @@ class VectorStore:
             name=collection_name or settings.collection_name
         )
 
-    def add_chunks(self, chunks: List[str], embeddings: List[List[float]], source: str) -> int:
-        """Store chunks and their embeddings, tagged with the source filename."""
-        # Clear all existing vectors before indexing the new document.
-        # This service is a single-document RAG prototype — only one PDF is active at a time.
-        existing = self._collection.get()
-        if existing["ids"]:
-            self._collection.delete(ids=existing["ids"])
-
+    def add_chunks(self, chunks: List[str], embeddings: List[List[float]], source: str, document_id: str) -> int:
+        """Store chunks and their embeddings, tagged with the source filename and document_id."""
         ids = [str(uuid.uuid4()) for _ in chunks]
-        metadatas = [{"source": source, "chunk_index": i} for i in range(len(chunks))]
+        metadatas = [{"source": source, "chunk_index": i, "document_id": document_id} for i in range(len(chunks))]
 
         self._collection.add(
             ids=ids,
@@ -57,19 +51,23 @@ class VectorStore:
             extra={
                 "chunks_added": len(chunks),
                 "source": source,
+                "document_id": document_id,
                 "collection": settings.collection_name,
             },
         )
         return len(chunks)
 
-    def query(self, query_embedding: List[float], top_k: int) -> List[Dict[str, Any]]:
-        """Return the top_k most similar chunks to the given query embedding."""
+    def query(self, query_embedding: List[float], top_k: int, document_id: Optional[str] = None) -> List[Dict[str, Any]]:
+        """Return the top_k most similar chunks to the given query embedding, optionally filtered by document_id."""
         if self._collection.count() == 0:
             return []
+
+        where = {"document_id": document_id} if document_id else None
 
         results = self._collection.query(
             query_embeddings=[query_embedding],
             n_results=min(top_k, self._collection.count()),
+            where=where,
         )
 
         documents = results["documents"][0]
@@ -81,6 +79,7 @@ class VectorStore:
             extra={
                 "top_k": top_k,
                 "returned": len(documents),
+                "document_id": document_id,
                 "collection": settings.collection_name,
             },
         )
@@ -107,12 +106,12 @@ class VectorStore:
 _default_store = VectorStore()
 
 
-def add_chunks(chunks: List[str], embeddings: List[List[float]], source: str) -> int:
-    return _default_store.add_chunks(chunks, embeddings, source)
+def add_chunks(chunks: List[str], embeddings: List[List[float]], source: str, document_id: str) -> int:
+    return _default_store.add_chunks(chunks, embeddings, source, document_id)
 
 
-def query(query_embedding: List[float], top_k: int) -> List[Dict[str, Any]]:
-    return _default_store.query(query_embedding, top_k=top_k)
+def query(query_embedding: List[float], top_k: int, document_id: Optional[str] = None) -> List[Dict[str, Any]]:
+    return _default_store.query(query_embedding, top_k=top_k, document_id=document_id)
 
 
 def has_documents() -> bool:

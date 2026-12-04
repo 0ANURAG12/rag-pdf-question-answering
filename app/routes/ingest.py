@@ -52,7 +52,9 @@ async def ingest_document(file: UploadFile = File(...)):
             detail="The uploaded file could not be read as a PDF. It may be corrupted.",
         )
 
-    job = ingestion_job_service.get_job_store().create(file.filename)
+    import uuid
+    document_id = str(uuid.uuid4())
+    job = ingestion_job_service.get_job_store().create(file.filename, document_id)
     task = asyncio.create_task(ingestion_job_service.run_ingestion(job, text))
     # Keep a reference so the task is not garbage-collected mid-run.
     _BACKGROUND_TASKS.add(task)
@@ -60,6 +62,7 @@ async def ingest_document(file: UploadFile = File(...)):
 
     return IngestJobResponse(
         job_id=job.job_id,
+        document_id=job.document_id,
         filename=job.filename,
         status=job.status,
         message="Document accepted for indexing. Poll GET /api/ingest/{job_id} for progress.",

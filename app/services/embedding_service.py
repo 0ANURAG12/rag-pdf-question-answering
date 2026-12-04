@@ -6,6 +6,7 @@ the initialization cost unless embeddings are actually needed.
 """
 
 import threading
+from functools import lru_cache
 from typing import List
 from sentence_transformers import SentenceTransformer
 
@@ -32,7 +33,7 @@ def _get_model() -> SentenceTransformer:
 def embed_texts(texts: List[str]) -> List[List[float]]:
     """Embed a batch of document chunks (used during ingestion)."""
     model = _get_model()
-    vectors = model.encode(texts, show_progress_bar=False, convert_to_numpy=True)
+    vectors = model.encode(texts, show_progress_bar=False, convert_to_numpy=True, batch_size=64)
     logger.info(
         "embedding.embed_texts",
         extra={"texts": len(texts), "dimensions": vectors.shape[1]},
@@ -40,8 +41,20 @@ def embed_texts(texts: List[str]) -> List[List[float]]:
     return vectors.tolist()
 
 
-def embed_query(text: str) -> List[float]:
-    """Embed a single user question (used during retrieval)."""
+@lru_cache(maxsize=512)
+def _embed_query_cached(text: str) -> List[float]:
+    """Cached embedding for a single query string."""
     model = _get_model()
     vector = model.encode([text], show_progress_bar=False, convert_to_numpy=True)
     return vector[0].tolist()
+
+
+def embed_query(text: str) -> List[float]:
+    """Embed a single user question (used during retrieval). Uses LRU cache for repeated queries."""
+    return _embed_query_cached(text)
+
+
+def clear_embedding_cache() -> None:
+    """Clear the query embedding cache (useful for testing or config changes)."""
+    _embed_query_cached.cache_clear()
+    logger.info("embedding.cache_cleared")

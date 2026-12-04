@@ -31,8 +31,9 @@ _TERMINAL_STATES = {COMPLETED, FAILED}
 class IngestionJob:
     """State for one background ingestion run."""
 
-    def __init__(self, filename: str) -> None:
+    def __init__(self, filename: str, document_id: str) -> None:
         self.job_id = str(uuid.uuid4())
+        self.document_id = document_id
         self.filename = filename
         self.status = PENDING
         self.chunks_added: Optional[int] = None
@@ -57,6 +58,7 @@ class IngestionJob:
     def to_dict(self) -> Dict[str, Any]:
         return {
             "job_id": self.job_id,
+            "document_id": self.document_id,
             "filename": self.filename,
             "status": self.status,
             "chunks_added": self.chunks_added,
@@ -72,8 +74,8 @@ class IngestionJobStore:
     def __init__(self) -> None:
         self._jobs: Dict[str, IngestionJob] = {}
 
-    def create(self, filename: str) -> IngestionJob:
-        job = IngestionJob(filename)
+    def create(self, filename: str, document_id: str) -> IngestionJob:
+        job = IngestionJob(filename, document_id)
         self._jobs[job.job_id] = job
         return job
 
@@ -102,29 +104,32 @@ async def run_ingestion(job: IngestionJob, text: str) -> None:
     invalid input); the blocking steps here are offloaded to a thread so
     they never block the event loop.
     """
-    from app.services import chunking_service, embedding_service, vectorstore_service
+    from app.services import chunking_service, embedding_service, vectorstore_service, hybrid_retrieval_service
 
     job.mark_processing()
-    logger.info("ingest.job.started", extra={"job_id": job.job_id, "file_name": job.filename})
+    logger.info("ingest.job.started", extra={"job_id": job.job_id, "file_name": job.filename, "document_id": job.document_id})
 
     try:
         chunks = await asyncio.to_thread(chunking_service.split_text, text)
         embeddings = await asyncio.to_thread(embedding_service.embed_texts, chunks)
         chunks_added = await asyncio.to_thread(
-            vectorstore_service.add_chunks, chunks, embeddings, source=job.filename
+            vectorstore_service.add_chunks, chunks, embeddings, source=job.filename, document_id=job.document_id
         )
     except Exception as exc:  # noqa: BLE001 — recorded on the job, not raised
         job.mark_failed(str(exc))
         logger.error(
             "ingest.job.failed",
-            extra={"job_id": job.job_id, "file_name": job.filename, "error": str(exc)},
+            extra={"job_id": job.job_id, "file_name": job.filename, "document_id": job.document_id, "error": str(exc)},
         )
         return
+
+    # Rebuild BM25 index for hybrid search
+    await asyncio.to_thread(hybrid_retrieval_service.rebuild_bm25_index)
 
     job.mark_completed(chunks_added)
     logger.info(
         "ingest.job.completed",
-        extra={"job_id": job.job_id, "file_name": job.filename, "chunks_added": chunks_added},
+        extra={"job_id": job.job_id, "file_name": job.filename, "document_id": job.document_id, "chunks_added": chunks_added},
     )
 
 

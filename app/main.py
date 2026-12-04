@@ -15,7 +15,7 @@ from fastapi.responses import JSONResponse
 from app.config import settings
 from app.exceptions import register_exception_handlers
 from app.logging_config import setup_logging, get_logger
-from app.routes import ingest, query
+from app.routes import ingest, query, documents
 from app.services import llm_service, vectorstore_service
 
 setup_logging(log_level=settings.log_level, json_logs=settings.json_logs)
@@ -54,10 +54,42 @@ async def request_id_middleware(request: Request, call_next):
     return response
 
 
+@app.on_event("startup")
+async def startup_event():
+    """Warm up models on startup to avoid cold-start latency on first request."""
+    from app.services import embedding_service, rerank_service, llm_service
+
+    logger.info("startup.warmup.begin")
+
+    # Warm up embedding model (loads SentenceTransformer)
+    try:
+        embedding_service.embed_query("warmup")
+        logger.info("startup.warmup.embedding_done")
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("startup.warmup.embedding_failed", extra={"error": str(exc)})
+
+    # Warm up cross-encoder reranker
+    try:
+        rerank_service.rerank("warmup", [{"content": "warmup"}], top_k=1)
+        logger.info("startup.warmup.reranker_done")
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("startup.warmup.reranker_failed", extra={"error": str(exc)})
+
+    # Warm up Ollama connection (tiny prompt)
+    try:
+        await llm_service.generate_answer("Hi")
+        logger.info("startup.warmup.ollama_done")
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("startup.warmup.ollama_failed", extra={"error": str(exc)})
+
+    logger.info("startup.warmup.complete")
+
+
 register_exception_handlers(app)
 
 app.include_router(ingest.router, prefix="/api", tags=["Ingestion"])
 app.include_router(query.router, prefix="/api", tags=["Query"])
+app.include_router(documents.router, prefix="/api", tags=["Documents"])
 
 
 @app.on_event("shutdown")

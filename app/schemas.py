@@ -20,6 +20,7 @@ class IngestJobResponse(BaseModel):
     """Returned by POST /api/ingest — the upload was accepted as a background job."""
 
     job_id: str
+    document_id: str
     filename: str
     status: str
     message: str
@@ -29,6 +30,7 @@ class IngestJobStatus(BaseModel):
     """Returned by GET /api/ingest/{job_id} — current state of the job."""
 
     job_id: str
+    document_id: str
     filename: str
     status: str
     chunks_added: Optional[int] = None
@@ -40,6 +42,7 @@ class IngestJobStatus(BaseModel):
 class QueryRequest(BaseModel):
     question: str = Field(..., min_length=1, max_length=2000)
     top_k: Optional[int] = Field(default=None, ge=1, le=50)
+    document_id: Optional[str] = Field(default=None, description="Filter results to a specific document ID")
 
 
 class SourceChunk(BaseModel):

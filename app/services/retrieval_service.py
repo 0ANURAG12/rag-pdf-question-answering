@@ -8,7 +8,7 @@ either phrasing are candidates. The result is then reranked by the
 cross-encoder in rerank_service for higher precision before being returned.
 """
 
-from typing import List, Dict, Any
+from typing import List, Dict, Any, Optional
 
 from app.config import settings
 from app.exceptions import NoDocumentsIndexedError
@@ -18,14 +18,14 @@ from app.services import embedding_service, query_expansion_service, rerank_serv
 logger = get_logger(__name__)
 
 
-async def _retrieve_candidates(question: str, fetch_k: int) -> List[Dict[str, Any]]:
+async def _retrieve_candidates(question: str, fetch_k: int, document_id: Optional[str] = None) -> List[Dict[str, Any]]:
     """Retrieve candidates for the question, merging results from all expanded queries."""
     queries = await query_expansion_service.expand_query(question)
 
     merged: Dict[str, Dict[str, Any]] = {}
     for query in queries:
         query_embedding = embedding_service.embed_query(query)
-        results = vectorstore_service.query(query_embedding, top_k=fetch_k)
+        results = vectorstore_service.query(query_embedding, top_k=fetch_k, document_id=document_id)
         for chunk in results:
             # Dedupe by (source, chunk_index); keep the best (lowest) distance.
             key = (chunk["source"], chunk["chunk_index"])
@@ -41,12 +41,13 @@ async def _retrieve_candidates(question: str, fetch_k: int) -> List[Dict[str, An
         extra={
             "queries": len(queries),
             "unique_candidates": len(candidates),
+            "document_id": document_id,
         },
     )
     return candidates
 
 
-async def retrieve(question: str, top_k: int = None) -> List[Dict[str, Any]]:
+async def retrieve(question: str, top_k: int = None, document_id: Optional[str] = None) -> List[Dict[str, Any]]:
     if not vectorstore_service.has_documents():
         raise NoDocumentsIndexedError(
             "No documents have been uploaded yet. Please upload a PDF before asking questions."
@@ -60,7 +61,7 @@ async def retrieve(question: str, top_k: int = None) -> List[Dict[str, Any]]:
     candidates = settings.rerank_candidates if settings.rerank_enabled else k
     fetch_k = max(candidates, k)
 
-    chunks = await _retrieve_candidates(question, fetch_k)
+    chunks = await _retrieve_candidates(question, fetch_k, document_id)
     chunks = rerank_service.rerank(question, chunks, top_k=k)
 
     logger.info(
@@ -71,6 +72,7 @@ async def retrieve(question: str, top_k: int = None) -> List[Dict[str, Any]]:
             "fetched": fetch_k,
             "chunks_returned": len(chunks),
             "reranked": settings.rerank_enabled,
+            "document_id": document_id,
         },
     )
     return chunks
